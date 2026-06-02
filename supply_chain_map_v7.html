@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet"/>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Roboto',Arial,sans-serif; background:#fff; }
+.wrap { position:relative; border-radius:10px; overflow:hidden; border:1px solid #bbb; }
+
+/* Map background using CartoDB Positron via img proxy workaround */
+#mapbox { width:100%; height:680px; position:relative; background:#e8f4f8; }
+
+/* We'll use a static map image from OpenStreetMap's static API */
+#mapimg { width:100%; height:100%; object-fit:cover; }
+
+svg.overlay {
+  position:absolute;
+  top:0; left:0;
+  width:100%; height:100%;
+  pointer-events:none;
+}
+
+.pin-wrap {
+  position:absolute;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  transform:translateX(-50%);
+  cursor:pointer;
+  pointer-events:all;
+}
+.pin-body {
+  width:44px; height:44px;
+  border-radius:50% 50% 50% 0;
+  transform:rotate(-45deg);
+  border:3px solid white;
+  display:flex; align-items:center; justify-content:center;
+  box-shadow:0 3px 8px rgba(0,0,0,0.3);
+  transition:transform 0.15s;
+}
+.pin-body:hover { transform:rotate(-45deg) scale(1.15); }
+.pin-emoji { transform:rotate(45deg); font-size:20px; line-height:1; }
+.pin-tail { width:8px; height:8px; background:rgba(0,0,0,0.18); border-radius:50%; margin-top:-2px; }
+.pin-num {
+  position:absolute; top:-5px; right:-5px;
+  width:18px; height:18px; background:white;
+  border-radius:50%; font-size:10px; font-weight:700;
+  display:flex; align-items:center; justify-content:center;
+  border:1.5px solid currentColor;
+}
+
+/* Tooltip on hover */
+.tooltip {
+  display:none;
+  position:absolute;
+  bottom:calc(100% + 10px);
+  left:50%; transform:translateX(-50%);
+  background:white;
+  border-radius:8px;
+  padding:10px 14px;
+  box-shadow:0 4px 16px rgba(0,0,0,0.18);
+  border:1px solid #eee;
+  min-width:200px; max-width:250px;
+  z-index:999;
+  pointer-events:none;
+}
+.tooltip.right { left:auto; right:calc(100% + 14px); bottom:0; transform:none; }
+.pin-wrap:hover .tooltip { display:block; }
+.tt-title { font-size:12px; font-weight:700; color:#111; margin-bottom:4px; }
+.tt-desc { font-size:10.5px; color:#666; line-height:1.5; }
+.tt-tag { display:inline-block; margin-top:6px; padding:2px 8px; border-radius:10px; font-size:10px; font-weight:600; }
+
+/* Legend */
+.legend {
+  position:absolute; bottom:18px; right:18px;
+  background:rgba(255,255,255,0.97);
+  border-radius:8px; padding:12px 15px;
+  box-shadow:0 2px 10px rgba(0,0,0,0.18);
+  border:1px solid #ddd;
+  width:220px;
+  pointer-events:all;
+  z-index:500;
+}
+.lt { font-size:9.5px; font-weight:700; color:#555; text-transform:uppercase; letter-spacing:.7px; margin-bottom:9px; padding-bottom:6px; border-bottom:1px solid #eee; }
+.lr { display:flex; align-items:flex-start; gap:8px; margin-bottom:7px; }
+.ld { width:12px; height:12px; border-radius:50% 50% 50% 2px; transform:rotate(-45deg); flex-shrink:0; margin-top:2px; }
+.ln { font-size:10.5px; font-weight:600; color:#222; }
+.ls2 { font-size:9px; color:#888; margin-top:1px; }
+.rn { margin-top:9px; padding-top:7px; border-top:1px solid #eee; display:flex; align-items:center; gap:7px; font-size:9px; color:#aaa; }
+.rd { display:inline-block; width:26px; border-top:2.5px dashed #EA4335; flex-shrink:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div id="mapbox">
+
+  <!-- Real map tiles via unpkg CDN leaflet with alternative tile source -->
+  <div id="lmap" style="width:100%;height:680px;"></div>
+
+  <!-- Pins via absolute positioning over the map -->
+</div>
+
+<div class="legend">
+  <div class="lt">Supply Chain Route</div>
+  <div class="lr"><div class="ld" style="background:#34A853"></div><div><div class="ln">Mekong Delta — Rice Farms</div><div class="ls2">~26 Mt straw/yr · $20–40/t</div></div></div>
+  <div class="lr"><div class="ld" style="background:#FF6D00"></div><div><div class="ln">Biorefinery — Can Tho</div><div class="ls2">Pyrolysis · 50k t/yr · bio-oil, biochar</div></div></div>
+  <div class="lr"><div class="ld" style="background:#4285F4"></div><div><div class="ln">Cai Mep Port</div><div class="ls2">Deep-sea · EU-direct · 90 km road</div></div></div>
+  <div class="lr"><div class="ld" style="background:#EA4335"></div><div><div class="ln">OMV Schwechat — Austria</div><div class="ls2">Bio-oil → fuel &amp; feedstocks</div></div></div>
+  <div class="rn"><span class="rd"></span>Sea route via Suez · ~18,000 km · 30–35 days</div>
+</div>
+</div>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('lmap', {
+  center: [22, 88],
+  zoom: 4,
+  zoomControl: true
+});
+
+// Use CartoDB tiles — loads in sandboxed iframes unlike OSM
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  attribution: '© OpenStreetMap © CARTO',
+  subdomains: 'abcd',
+  maxZoom: 19
+}).addTo(map);
+
+function makePin(emoji, color, num) {
+  return L.divIcon({
+    className: '',
+    html: `<div style="position:relative;width:44px;height:54px;display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 5px rgba(0,0,0,0.32));">
+      <div style="width:44px;height:44px;background:${color};border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid white;display:flex;align-items:center;justify-content:center;">
+        <span style="transform:rotate(45deg);font-size:20px;line-height:1;">${emoji}</span>
+      </div>
+      <div style="width:8px;height:8px;background:rgba(0,0,0,0.18);border-radius:50%;margin-top:-2px;"></div>
+      <div style="position:absolute;top:-4px;right:-4px;width:18px;height:18px;background:white;border-radius:50%;font-size:10px;font-weight:700;color:${color};display:flex;align-items:center;justify-content:center;border:1.5px solid ${color};">${num}</div>
+    </div>`,
+    iconSize:[44,54], iconAnchor:[22,54], popupAnchor:[0,-56]
+  });
+}
+
+function makeSmall(color) {
+  return L.divIcon({
+    className:'',
+    html:`<div style="width:14px;height:14px;background:${color};border-radius:50%;border:2px solid white;box-shadow:0 1px 4px rgba(0,0,0,0.3);"></div>`,
+    iconSize:[14,14], iconAnchor:[7,7], popupAnchor:[0,-10]
+  });
+}
+
+const stops = [
+  { lat:10.45, lng:105.35, emoji:'🌾', color:'#34A853', num:'1',
+    title:'Mekong Delta — Rice Farms',
+    desc:'~26 Mt straw/yr. Over 80% burned. Cost $20–40/dry tonne. Primary feedstock zone.',
+    tag:'Feedstock', tagBg:'#e6f4ea', tagC:'#137333' },
+  { lat:10.03, lng:105.78, emoji:'🏭', color:'#FF6D00', num:'2',
+    title:'Biorefinery — Can Tho, Hau Giang',
+    desc:'Thermochemical pyrolysis. 50,000 t/yr. Bio-oil (30–55%), biochar, silica ash. CIT incentives.',
+    tag:'Processing', tagBg:'#fff3e0', tagC:'#e65100' },
+  { lat:10.55, lng:107.08, emoji:'⚓', color:'#4285F4', num:'3',
+    title:'Cai Mep Port — Ba Ria–Vung Tau',
+    desc:'Deep-sea bulk terminal. 26.5 Mt capacity. EU-direct routes. ~90 km from plant.',
+    tag:'Export', tagBg:'#e8f0fe', tagC:'#1a73e8' },
+  { lat:48.13, lng:16.31, emoji:'⛽', color:'#EA4335', num:'4',
+    title:'OMV Schwechat — Austria',
+    desc:'OMV main refinery near Vienna. Bio-oil co-processed → fuel & chemical feedstocks.',
+    tag:'OMV Refinery', tagBg:'#fce8e6', tagC:'#c5221f' }
+];
+
+stops.forEach(s => {
+  L.marker([s.lat,s.lng],{icon:makePin(s.emoji,s.color,s.num)})
+    .addTo(map)
+    .bindPopup(`<div style="padding:10px 13px;min-width:200px;">
+      <div style="font-size:12.5px;font-weight:700;color:#111;margin-bottom:5px;">${s.emoji} ${s.title}</div>
+      <div style="font-size:11px;color:#555;line-height:1.55;">${s.desc}</div>
+      <span style="display:inline-block;margin-top:7px;padding:2px 9px;border-radius:10px;font-size:10px;font-weight:600;background:${s.tagBg};color:${s.tagC};">${s.tag}</span>
+    </div>`,{maxWidth:270});
+});
+
+// Suez waypoint
+L.marker([30.42,32.35],{icon:makeSmall('#9E9E9E')})
+  .addTo(map)
+  .bindPopup('<div style="padding:8px 12px;font-size:11px;"><b>Suez Canal</b><br/><span style="color:#666;">Key waypoint on sea route</span></div>');
+
+// Road: farms → biorefinery → port
+L.polyline([[10.45,105.35],[10.03,105.78],[10.55,107.08]],{
+  color:'#4285F4', weight:3, dashArray:'8,5', opacity:0.9
+}).addTo(map).bindTooltip('🚛 Road · ~90 km',{sticky:true});
+
+// Sea route with real shipping lane waypoints
+L.polyline([
+  [10.55,107.08],
+  [7.0,105.0],
+  [1.2,103.8],
+  [-1.5,101.0],
+  [-5.5,97.0],
+  [-8.0,82.0],
+  [-6.0,65.0],
+  [3.0,50.0],
+  [10.0,45.0],
+  [12.5,43.5],
+  [14.5,42.8],
+  [20.0,38.5],
+  [27.0,34.0],
+  [30.42,32.35],
+  [31.2,32.2],
+  [33.0,28.5],
+  [35.5,22.0],
+  [37.0,15.0],
+  [38.0,10.5],
+  [40.5,13.0],
+  [43.5,13.5],
+  [45.5,13.2],
+  [47.2,14.8],
+  [48.13,16.31]
+],{
+  color:'#EA4335', weight:3.5, dashArray:'12,7', opacity:0.92
+}).addTo(map).bindTooltip('🚢 Sea route · ~18,000 km · 30–35 days via Suez',{sticky:true});
+
+// Distance badge
+L.marker([0,75],{icon:L.divIcon({
+  className:'',
+  html:`<div style="background:rgba(255,255,255,0.93);padding:5px 11px;border-radius:14px;border:1px solid #ddd;font-size:11px;font-family:Roboto,Arial;color:#555;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,0.15);">🚢 ~18,000 km · 30–35 days</div>`,
+  iconSize:[195,26], iconAnchor:[97,13]
+}), interactive:false}).addTo(map);
+</script>
+</div>
+</body>
+</html>
